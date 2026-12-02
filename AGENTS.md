@@ -4,7 +4,7 @@ Les `docs/VISJON.md` og oppdraget du har fått (`docs/oppdrag/NNN-navn/spec.md`)
 
 ## Kommandoer
 
-- Alt (før commit): `powershell -NoProfile -ExecutionPolicy Bypass -File check.ps1` (mal: `D:\Repo\prosjektmal\oppsett\check_mal.ps1`)
+- Før PR: kjør `.\check.ps1` (syntaks i egen JS, lokale lenker i HTML, vendor/ og nøkkelfiler) og ta resultatlinja med i PR-teksten. Mal: `D:\Repo\prosjektmal\oppsett\check_mal.ps1`.
 - (fylles inn: start, test, bygg)
 
 ## Arbeidsflyt
