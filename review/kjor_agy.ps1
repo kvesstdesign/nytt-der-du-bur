@@ -15,6 +15,8 @@
 # (01b, 01c, 07b1 …) kontrollerer rettinger og bruker en lettere modell, så kvoten for den sterkeste
 # varer lenger. Er kvoten brukt opp, prøves neste modell i lista. Modellen som ble brukt, står øverst
 # i rapporten. Claude-modeller står sist: Claude Code skrev koden, så kontrollen blir mindre uavhengig.
+# Kjenner ikke agy et modellnavn (MAL 07), prøves også neste modell, og rapporten får en advarsel øverst.
+# Andre feil stopper kontrollen uten rapport.
 
 param(
   [Parameter(Mandatory = $true)][string]$Oppdrag,
@@ -24,8 +26,8 @@ param(
   [string]$Modell = ""
 )
 
-$STERK = 'gemini-4-argon-high'
-$LETT = 'gemini-3.8-flash-high'
+$STERK = 'gemini-4-neon-high'
+$LETT = 'gemini-4-hydrogen-high'
 $RESERVE = 'claude-opus-5-5-high'
 
 $ErrorActionPreference = "Stop"
@@ -86,18 +88,25 @@ if ($Modell -ne "") { $modeller = @($Modell) }
 elseif ($Nr -match '^[0-9]{2}a?$') { $modeller = @($STERK, $LETT, $RESERVE) }
 else { $modeller = @($LETT, $STERK, $RESERVE) }
 
-$brukt = $null; $tomme = @()
+$brukt = $null; $tomme = @(); $ukjente = @()
 foreach ($m in $modeller) {
   Write-Host "Kjører AGY-kontroll av $Oppdrag mot $Base med $m. Dette kan ta noen minutter..."
   $ErrorActionPreference = "Continue"
   $svar = & agy -p $prompt --mode plan --model $m --print-timeout 900s 2>&1
   $kode = $LASTEXITCODE
   $ErrorActionPreference = "Stop"
-  $tekst = ($svar | Out-String)
-  # Bare et svar med feilkode kan bety tom kvote. En vellykket rapport kan godt nevne ordet «quota».
+  # Feillinjer fra agy kommer som ErrorRecord. "$_" gir selve meldingen, uten linjebryting.
+  $tekst = (@($svar) | ForEach-Object { "$_" }) -join "`n"
+  # Bare et svar med feilkode kan bety ukjent modell eller tom kvote. En vellykket rapport kan godt nevne ordet «quota».
   if ($kode -ne 0) {
+    $videre = if ($m -ne $modeller[-1]) { ' Prøver neste modell.' } else { '' }
+    if ($tekst -match '(?i)invalid model selection') {
+      Write-Host "ADVARSEL: agy kjenner ikke modellen $m.$videre"
+      $ukjente += $m
+      continue
+    }
     if ($tekst -match '(?i)quota|rate.?limit|resource.?exhausted|\b429\b') {
-      Write-Host "Kvoten for $m er brukt opp. Prøver neste modell."
+      Write-Host "Kvoten for $m er brukt opp.$videre"
       $tomme += $m
       continue
     }
@@ -105,10 +114,23 @@ foreach ($m in $modeller) {
   }
   $brukt = $m; break
 }
-if (-not $brukt) { throw "Kvoten er brukt opp for alle modellene: $($tomme -join ', '). Prøv igjen senere, eller bruk -Modell." }
+$retting = "Kjør «agy models» og rett navnene i prosjektmal/oppsett/kjor_agy.ps1"
+if (-not $brukt) {
+  if ($ukjente.Count -eq 0) { throw "Kvoten er brukt opp for alle modellene: $($tomme -join ', '). Prøv igjen senere, eller bruk -Modell." }
+  $melding = "Ingen modell virket, ingen rapport lagret. Ukjent for agy: $($ukjente -join ', ')."
+  if ($tomme.Count -gt 0) { $melding += " Kvote brukt opp for: $($tomme -join ', ')." }
+  # Kom navnet fra -Modell, er det ikke lista i skriptet som er feil
+  if ($Modell -ne "") { throw "$melding Se «agy models» for gyldige navn." }
+  throw "$melding $retting, eller bruk -Modell."
+}
 
 $hode = "> AGY-modell: $brukt (runde $Nr)"
 if ($tomme.Count -gt 0) { $hode += ". Kvote brukt opp for: $($tomme -join ', ')" }
 if ($brukt -like 'claude-*') { $hode += ". Merk: Claude-modell, samme familie som koden ble skrevet med" }
-@($hode, '') + @($svar) | Out-File -Encoding utf8 $Ut
+$topp = @($hode)
+if ($ukjente.Count -gt 0) {
+  $topp += '>'
+  $topp += "> **ADVARSEL: agy kjenner ikke $($ukjente -join ', ').** Kontrollen er gjort med en annen modell enn planlagt. $retting."
+}
+$topp + @('') + @($svar) | Out-File -Encoding utf8 $Ut
 Write-Host "AGY-kontroll lagret i $Ut ($brukt)"
